@@ -3,12 +3,21 @@ const fs = require("fs");
 const path = require("path");
 
 // =====================
+// HARD FAILS (VERY IMPORTANT FOR RAILWAY)
+// =====================
+if (!process.env.BOT_TOKEN) {
+  throw new Error("BOT_TOKEN is missing. Set it in Railway → Variables.");
+}
+
+if (!process.env.SUBSCRIBERS_FILE) {
+  throw new Error("SUBSCRIBERS_FILE is missing. Example: /data/subscribers.json");
+}
+
+// =====================
 // CONFIG
 // =====================
-
-// 🔒 SET YOUR ADMIN ID HERE
 const ADMIN_IDS = [
-  8415784049 // <-- replace with your Telegram user id
+  8415784049 // <-- HIER DEINE TELEGRAM USER ID
 ];
 
 function isAdmin(ctx) {
@@ -21,41 +30,25 @@ function isAdmin(ctx) {
 const bot = new Telegraf(process.env.BOT_TOKEN);
 
 // =====================
-// PERSISTENT STORAGE
+// PERSISTENT STORAGE (RAILWAY VOLUME)
 // =====================
-// IMPORTANT: point this to a persistent volume path in deployment.
-// Example on Railway volume mount: /data/subscribers.json
-const DATA_FILE =
-  process.env.SUBSCRIBERS_FILE ||
-  path.join(__dirname, "subscribers.json");
+const DATA_FILE = process.env.SUBSCRIBERS_FILE;
 
 function ensureFileExists() {
-  try {
-    if (!fs.existsSync(DATA_FILE)) {
-      fs.writeFileSync(DATA_FILE, "[]");
-    }
-  } catch (e) {
-    console.error("Failed to ensure subscribers file:", e);
+  if (!fs.existsSync(DATA_FILE)) {
+    fs.writeFileSync(DATA_FILE, "[]");
   }
 }
 
 function loadSubscribers() {
-  try {
-    ensureFileExists();
-    return new Set(JSON.parse(fs.readFileSync(DATA_FILE, "utf8")));
-  } catch {
-    return new Set();
-  }
+  ensureFileExists();
+  return new Set(JSON.parse(fs.readFileSync(DATA_FILE, "utf8")));
 }
 
 const subscribers = loadSubscribers();
 
 function saveSubscribers() {
-  try {
-    fs.writeFileSync(DATA_FILE, JSON.stringify([...subscribers], null, 2));
-  } catch (e) {
-    console.error("Failed to save subscribers:", e);
-  }
+  fs.writeFileSync(DATA_FILE, JSON.stringify([...subscribers], null, 2));
 }
 
 function addSubscriber(ctx) {
@@ -73,7 +66,10 @@ const DM_MAIN_KB = Markup.inlineKeyboard([
 ]);
 
 const DM_MENU_KB = Markup.inlineKeyboard([
-  [Markup.button.callback("VIP 💎", "VIP"), Markup.button.callback("Rules 🖤", "RULES")],
+  [
+    Markup.button.callback("VIP 💎", "VIP"),
+    Markup.button.callback("Rules 🖤", "RULES")
+  ],
   [Markup.button.callback("Back ⬅️", "BACK")]
 ]);
 
@@ -136,18 +132,18 @@ bot.start(async (ctx) => {
 });
 
 // =====================
-// ADMIN: PIN MESSAGE
+// ADMIN: PIN
 // =====================
 bot.command("pin", async (ctx) => {
   if (!isAdmin(ctx)) return;
-  if (ctx.chat.type !== "group" && ctx.chat.type !== "supergroup") return;
+  if (!["group", "supergroup"].includes(ctx.chat.type)) return;
 
   const msg = await ctx.reply(PIN_TEXT);
   await ctx.telegram.pinChatMessage(ctx.chat.id, msg.message_id);
 });
 
 // =====================
-// ADMIN: BROADCAST WITH BUTTON (PROTECTED)
+// ADMIN: BROADCAST (PRIVATE CHAT ONLY)
 // =====================
 bot.command("broadcast", async (ctx) => {
   if (ctx.chat.type !== "private") return;
@@ -162,6 +158,7 @@ bot.command("broadcast", async (ctx) => {
   }
 
   let sent = 0;
+
   for (const id of subscribers) {
     try {
       await ctx.telegram.sendMessage(id, message, BROADCAST_KB);
@@ -173,13 +170,13 @@ bot.command("broadcast", async (ctx) => {
 });
 
 // =====================
-// GROUP: NEW MEMBER
+// GROUP: NEW MEMBERS
 // =====================
 bot.on("new_chat_members", async (ctx) => {
   await ctx.reply(
     `Welcome 👋\n\n` +
-      `For private access & updates,\n` +
-      `DM me and type /start 💌`
+    `For private access & updates,\n` +
+    `DM me and type /start 💌`
   );
 });
 
@@ -220,19 +217,16 @@ bot.action("BACK", async (ctx) => {
 // TEXT HANDLER (NO COMMAND EATING)
 // =====================
 bot.on("text", async (ctx) => {
-  const raw = ctx.message.text || "";
-  if (raw.startsWith("/")) return;
+  const text = (ctx.message.text || "").toLowerCase();
+  if (text.startsWith("/")) return;
 
-  const chatType = ctx.chat.type;
-  const text = raw.toLowerCase();
-
-  if (chatType === "private") {
+  if (ctx.chat.type === "private") {
     addSubscriber(ctx);
     return ctx.reply("Tap a button below 👇", DM_MAIN_KB);
   }
 
   if (
-    (chatType === "group" || chatType === "supergroup") &&
+    ["group", "supergroup"].includes(ctx.chat.type) &&
     (text.includes("vip") || text.includes("link") || text.includes("access"))
   ) {
     return ctx.reply(GROUP_NUDGE);
